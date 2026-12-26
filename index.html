@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Registro de visitas</title>
+<meta name="claude:search" content="Registro de visitas para la conserjería de un edificio. Lee el RUT desde el QR del carnet, guarda ingresos y salidas, y permite a residentes avisar sus visitas por correo.">
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
+<style>
+:root{--bg:#eef2f1;--card:#fff;--ink:#132a33;--mut:#546a71;--line:#c5d3d1;--go:#0f6b5c;--on:#fff;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f1c21;--card:#182a30;--ink:#e6efed;--mut:#9db2b6;--line:#34494f;--go:#62c7b0;--on:#08211c;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0f1c21;--card:#182a30;--ink:#e6efed;--mut:#9db2b6;--line:#34494f;--go:#62c7b0;--on:#08211c;color-scheme:dark}
+*{box-sizing:border-box}html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.45 "Atkinson Hyperlegible",system-ui,sans-serif}
+main{max-width:520px;margin:auto;padding:16px}h1{font-size:1.5rem;margin:4px 0 12px}
+nav{display:flex;gap:6px;margin-bottom:14px}nav button{flex:1;padding:10px 2px}
+input,textarea,button,.btn{font:inherit;width:100%;padding:12px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+input,textarea{margin-bottom:8px}button,.btn{cursor:pointer;display:block;text-align:center;text-decoration:none;font-weight:700}
+.go{background:var(--go);border-color:var(--go);color:var(--on)}nav .sel{border-bottom:4px solid var(--go)}
+.scan{padding:26px;font-size:1.25rem;margin-bottom:10px}#rut{font-size:1.5rem;font-weight:700}
+.item{background:var(--card);border-left:5px solid var(--go);padding:10px 12px;margin:8px 0;overflow-wrap:anywhere}.row{display:flex;gap:8px;margin-top:8px}
+small{color:var(--mut)}#msg{min-height:1.5em;font-weight:700}[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<h1 id="title">Registro de visitas</h1>
+<div id="guard">
+<nav><button data-t="reg">Registrar</button><button data-t="esp">Esperadas</button><button data-t="log">Historial</button></nav>
+<p id="msg" role="status"></p>
+<section id="reg">
+<label class="btn go scan">Escanear QR del carnet<input id="photo" type="file" accept="image/*" capture="environment" hidden></label>
+<input id="rut" placeholder="RUT (o pega el enlace del QR)" aria-label="RUT">
+<input id="nom" placeholder="Nombres" aria-label="Nombres">
+<input id="ape" placeholder="Apellidos" aria-label="Apellidos">
+<input id="dep" placeholder="Depto" aria-label="Departamento">
+<input id="tel" type="email" placeholder="Correo del depto (opcional)" aria-label="Correo del departamento">
+<button class="go" id="save">Registrar ingreso</button>
+</section>
+<section id="esp" hidden>
+<textarea id="paste" rows="4" placeholder="Pega aquí el correo del residente" aria-label="Mensaje del residente"></textarea>
+<button class="go" id="add">Agregar visitas</button><div id="expected"></div>
+<p><small>Envía este enlace a los residentes, agregando #residente al final de la dirección de esta página.</small></p>
+<a class="btn" href="#residente">Ver formulario del residente</a>
+</section>
+<section id="log" hidden>
+<div id="entries"></div>
+<div class="row"><button id="copy">Copiar historial</button><button id="wipe">Borrar historial</button></div>
+<textarea id="out" rows="5" hidden></textarea>
+<p><small>Los datos quedan solo en este teléfono. El historial se borra a los 30 días.</small></p>
+</section>
+</div>
+<section id="res" hidden>
+<p>Anota tus visitas y envíalas a conserjería.</p>
+<input id="rdep" placeholder="Tu depto" aria-label="Tu departamento">
+<div id="guests"></div>
+<button id="more">Agregar otra visita</button>
+<p id="rmsg" role="status"></p>
+<a class="btn go" id="send" target="_blank" rel="noopener" href="mailto:">Enviar por correo</a>
+<button id="rcopy">Copiar mensaje</button>
+<textarea id="rout" rows="4" hidden></textarea>
+<p><small id="dest">Envíalo al correo de conserjería.</small></p>
+<p><a href="#inicio" style="color:var(--go)">Volver</a></p>
+</section>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const CORREO='sergio.beauchef1916@gmail.com';
+let db={log:[],exp:[],people:{},mails:{}};
+try{Object.assign(db,JSON.parse(localStorage.getItem('visitas')||'{}'))}catch(e){}
+db.log=db.log.filter(v=>Date.now()-v.t<2592e6);
+const store=()=>{try{localStorage.setItem('visitas',JSON.stringify(db))}catch(e){say('No se pudo guardar en este teléfono.')}};
+const say=t=>$('msg').textContent=t;
+function rutFmt(s){
+ const q=s.match(/RUN=([\d.]+-?[\dkK])/i); if(q)s=q[1];
+ const c=s.replace(/[^\dkK]/g,'').toUpperCase(); if(c.length<8||c.length>9)return null;
+ const n=c.slice(0,-1); if(!/^\d+$/.test(n))return null;
+ let sum=0,m=2; for(let i=n.length-1;i>=0;i--){sum+=n[i]*m;m=m==7?2:m+1}
+ const d=11-sum%11, dv=d==11?'0':d==10?'K':String(d);
+ return dv==c.slice(-1)?n.replace(/\B(?=(\d{3})+$)/g,'.')+'-'+dv:null;
+}
+function fill(){
+ const r=rutFmt($('rut').value); if(!r)return;
+ $('rut').value=r;
+ const e=db.exp.find(x=>x.r==r), p=e||db.people[r];
+ if(p){$('nom').value=p.n;$('ape').value=p.a}
+ if(e){$('dep').value=e.d;$('tel').value=db.mails[e.d]||''}
+ say(e?'Visita esperada en el depto '+e.d:p?'Ya había venido antes':'Primera vez: escribe el nombre');
+}
+$('rut').onchange=fill;
+$('dep').onchange=()=>$('tel').value=db.mails[$('dep').value.trim()]||'';
+$('photo').onchange=async ev=>{
+ const f=ev.target.files[0]; if(!f)return; say('Leyendo QR…');
+ try{
+  const img=await createImageBitmap(f); let text='';
+  if('BarcodeDetector'in window){try{const r=await new BarcodeDetector({formats:['qr_code']}).detect(img);text=r[0]?.rawValue||''}catch(e){}}
+  for(const [w,crop] of [[1000,1],[1600,1],[1600,.6],[2400,.6]]){
+   if(text)break;
+   const sw=img.width*crop,sh=img.height*crop,k=Math.min(1,w/sw),c=document.createElement('canvas');
+   c.width=sw*k;c.height=sh*k;const x=c.getContext('2d');
+   x.drawImage(img,(img.width-sw)/2,(img.height-sh)/2,sw,sh,0,0,c.width,c.height);
+   text=jsQR(x.getImageData(0,0,c.width,c.height).data,c.width,c.height)?.data||'';
+  }
+  const r=rutFmt(text);
+  if(r){$('rut').value=r;['nom','ape','dep','tel'].forEach(i=>$(i).value='');fill()}else say('No se leyó el QR. Acércate, evita reflejos y prueba otra vez.');
+ }catch(e){say('No se pudo abrir la foto. Escribe el RUT.')}
+ ev.target.value='';
+};
+$('save').onclick=()=>{
+ const r=rutFmt($('rut').value),n=$('nom').value.trim(),a=$('ape').value.trim(),d=$('dep').value.trim(),t=$('tel').value.trim();
+ if(!n||!a||!d||!$('rut').value.trim())return say('Falta RUT, nombre, apellido o depto.');
+ const rut=r||$('rut').value.trim();
+ db.log.unshift({r:rut,n,a,d,t:Date.now()});db.people[rut]={n,a};if(t)db.mails[d]=t;
+ db.exp=db.exp.filter(x=>x.r!=rut);store();draw();
+ ['rut','nom','ape','dep','tel'].forEach(i=>$(i).value='');
+ say('Ingreso registrado'+(r?'':' (revisa el RUT: no es válido como RUT chileno)'));
+};
+$('add').onclick=()=>{
+ const t=$('paste').value,d=(t.match(/depto\s*:?\s*([\w-]+)/i)||[])[1];let k=0;
+ for(const line of t.split('\n')){
+  const p=line.split(';').map(s=>s.trim()); if(p.length<3||!d)continue;
+  const r=rutFmt(p[2])||p[2];db.exp=db.exp.filter(x=>x.r!=r);db.exp.push({n:p[0],a:p[1],r,d});k++;
+ }
+ if(k){$('paste').value='';store();draw()}
+ say(k?k+' visita(s) agregada(s)':'No encontré visitas. Pega el mensaje completo.');
+};
+const when=t=>new Date(t).toLocaleString('es-CL',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
+function item(box,text,sub,actions){
+ const el=document.createElement('div');el.className='item';
+ const b=document.createElement('div'),s=document.createElement('small'),row=document.createElement('div');
+ b.textContent=text;s.textContent=sub;row.className='row';
+ actions.forEach(([label,fn])=>{const link=typeof fn=='string',x=document.createElement(link?'a':'button');x.textContent=label;if(link){x.href=fn;x.target='_blank';x.className='btn'}else x.onclick=fn;row.append(x)});
+ el.append(b,s,row);box.append(el);
+}
+function draw(){
+ $('expected').textContent='';$('entries').textContent='';
+ db.exp.forEach(x=>item($('expected'),x.n+' '+x.a,x.r+', depto '+x.d,[
+  ['Llegó',()=>{tab('reg');$('rut').value=x.r;fill();$('nom').value=x.n;$('ape').value=x.a;$('dep').value=x.d;$('tel').value=db.mails[x.d]||''}],
+  ['Quitar',()=>{db.exp=db.exp.filter(y=>y!=x);store();draw()}]]));
+ db.log.forEach(v=>{
+  const acts=[['Avisar por correo','mailto:'+(db.mails[v.d]||'')+'?subject='+encodeURIComponent('Llegó tu visita')+'&body='+encodeURIComponent(`Conserjería: ${v.n} ${v.a} ingresó a tu depto ${v.d} (${when(v.t)}).`)]];
+  if(!v.s)acts.push(['Marcar salida',()=>{v.s=Date.now();store();draw()}]);
+  item($('entries'),v.n+' '+v.a+', depto '+v.d,v.r+'. Entró '+when(v.t)+(v.s?', salió '+when(v.s):''),acts);
+ });
+ if(!db.exp.length)$('expected').textContent='No hay visitas esperadas.';
+ if(!db.log.length)$('entries').textContent='Aún no hay ingresos.';
+}
+$('copy').onclick=async()=>{
+ const t=db.log.map(v=>[when(v.t),v.s?when(v.s):'',v.r,v.n,v.a,v.d].join('\t')).join('\n');
+ try{await navigator.clipboard.writeText(t);say('Historial copiado. Pégalo en Excel o Sheets.')}
+ catch(e){$('out').hidden=false;$('out').value=t;$('out').select();say('Copia el texto de abajo.')}
+};
+let sure=false;
+$('wipe').onclick=()=>{
+ if(!sure){sure=true;$('wipe').textContent='Toca de nuevo para borrar';return}
+ db.log=[];db.people={};sure=false;$('wipe').textContent='Borrar historial';store();draw();
+};
+function tab(t){
+ ['reg','esp','log'].forEach(i=>$(i).hidden=i!=t);
+ document.querySelectorAll('nav button').forEach(b=>b.className=b.dataset.t==t?'sel':'');
+}
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{say('');tab(b.dataset.t)});
+function guest(){
+ const g=document.createElement('div');g.className='item';
+ ['Nombres','Apellidos','RUT'].forEach(p=>{const i=document.createElement('input');i.placeholder=p;i.setAttribute('aria-label',p);g.append(i)});
+ $('guests').append(g);
+}
+$('more').onclick=guest;
+$('send').onclick=e=>{
+ const d=$('rdep').value.trim().replace(/\s+/g,''),lines=[];let bad='';
+ for(const g of $('guests').children){
+  const [n,a,r]=[...g.children].map(i=>i.value.replace(/;/g,' ').trim());
+  if(!n&&!a&&!r)continue;
+  if(!n||!a||!rutFmt(r))bad='Revisa cada visita: nombre, apellido y un RUT válido.';
+  else lines.push(n+'; '+a+'; '+rutFmt(r));
+ }
+ if(!d||!lines.length)bad=bad||'Escribe tu depto y al menos una visita.';
+ $('rmsg').textContent=bad;
+ if(bad){e.preventDefault();return}
+ const text='Visitas depto '+d+'\n'+lines.join('\n');
+ $('send').href='mailto:'+CORREO+'?subject='+encodeURIComponent('Visitas depto '+d)+'&body='+encodeURIComponent(text.replace(/\n/g,'\r\n'));
+ return text;
+};
+$('rcopy').onclick=async e=>{
+ const text=$('send').onclick(e);if(!text)return;
+ try{await navigator.clipboard.writeText(text);$('rmsg').textContent='Copiado. Pégalo en un correo a conserjería.'}
+ catch(x){$('rout').hidden=false;$('rout').value=text;$('rout').select()}
+};
+if(CORREO)$('dest').textContent='Se envía a '+CORREO;
+function route(){
+ const r=location.hash=='#residente';
+ $('res').hidden=!r;$('guard').hidden=r;$('title').textContent=r?'Avisar visitas':'Registro de visitas';
+}
+onhashchange=route;guest();tab('reg');draw();route();
+</script>
+</body>
+</html>
