@@ -57,10 +57,8 @@ small{color:var(--mut)}#msg{min-height:1.5em;font-weight:700}[hidden]{display:no
 <div id="guests"></div>
 <button id="more">Agregar otra visita</button>
 <p id="rmsg" role="status"></p>
-<a class="btn go" id="send" target="_blank" rel="noopener" href="mailto:">Enviar por correo</a>
-<button id="rcopy">Copiar mensaje</button>
-<textarea id="rout" rows="4" hidden></textarea>
-<p><small id="dest">Envíalo al correo de conserjería.</small></p>
+<button class="go" id="send">Enviar a conserjería</button>
+
 <p><a href="#inicio" style="color:var(--go)">Volver</a></p>
 </section>
 </main>
@@ -118,8 +116,8 @@ $('save').onclick=()=>{
 };
 $('add').onclick=()=>{
  const t=$('paste').value,d=(t.match(/depto\s*:?\s*([\w-]+)/i)||[])[1];let k=0;
- for(const line of t.split('\n')){
-  const p=line.split(';').map(s=>s.trim()); if(p.length<3||!d)continue;
+ for(const m of t.matchAll(/\[([^;\[\]]+);([^;\[\]]+);([^;\[\]]+)\]/g)){
+  const p=m.slice(1).map(s=>s.trim()); if(!d)break;
   const r=rutFmt(p[2])||p[2];db.exp=db.exp.filter(x=>x.r!=r);db.exp.push({n:p[0],a:p[1],r,d});k++;
  }
  if(k){$('paste').value='';store();draw()}
@@ -167,27 +165,28 @@ function guest(){
  $('guests').append(g);
 }
 $('more').onclick=guest;
-$('send').onclick=e=>{
+$('send').onclick=async()=>{
  const d=$('rdep').value.trim().replace(/\s+/g,''),lines=[];let bad='';
  for(const g of $('guests').children){
-  const [n,a,r]=[...g.children].map(i=>i.value.replace(/;/g,' ').trim());
+  const [n,a,r]=[...g.children].map(i=>i.value.replace(/[;\[\]]/g,' ').trim());
   if(!n&&!a&&!r)continue;
   if(!n||!a||!rutFmt(r))bad='Revisa cada visita: nombre, apellido y un RUT válido.';
-  else lines.push(n+'; '+a+'; '+rutFmt(r));
+  else lines.push('['+n+'; '+a+'; '+rutFmt(r)+']');
  }
  if(!d||!lines.length)bad=bad||'Escribe tu depto y al menos una visita.';
- $('rmsg').textContent=bad;
- if(bad){e.preventDefault();return}
- const text='Visitas depto '+d+'\n'+lines.join('\n');
- $('send').href='mailto:'+CORREO+'?subject='+encodeURIComponent('Visitas depto '+d)+'&body='+encodeURIComponent(text.replace(/\n/g,'\r\n'));
- return text;
+ $('rmsg').textContent=bad||'Enviando…';
+ if(bad)return;
+ $('send').disabled=true;
+ try{
+  const res=await fetch('https://formsubmit.co/ajax/'+CORREO,{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},
+   body:JSON.stringify({_subject:'Visitas depto '+d,_captcha:'false',message:'Visitas depto '+d+'\n'+lines.join('\n')})});
+  const j=await res.json();
+  if(String(j.success)!=='true')throw 0;
+  $('guests').textContent='';guest();
+  $('rmsg').textContent='Listo, conserjería recibió tu aviso.';
+ }catch(x){$('rmsg').textContent='No se pudo enviar. Inténtalo de nuevo.'}
+ $('send').disabled=false;
 };
-$('rcopy').onclick=async e=>{
- const text=$('send').onclick(e);if(!text)return;
- try{await navigator.clipboard.writeText(text);$('rmsg').textContent='Copiado. Pégalo en un correo a conserjería.'}
- catch(x){$('rout').hidden=false;$('rout').value=text;$('rout').select()}
-};
-if(CORREO)$('dest').textContent='Se envía a '+CORREO;
 function route(){
  const r=location.hash=='#residente';
  $('res').hidden=!r;$('guard').hidden=r;$('title').textContent=r?'Avisar visitas':'Registro de visitas';
